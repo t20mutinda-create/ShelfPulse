@@ -1,0 +1,136 @@
+:root {
+  --sp-bg: #070b14;
+  --sp-surface: #0f172a;
+  --sp-surface-2: #162033;
+  --sp-border: rgba(148, 163, 184, 0.16);
+  --sp-text: #f8fafc;
+  --sp-muted: #94a3b8;
+  --sp-accent: #f59e0b;
+  --sp-accent-2: #10b981;
+  --sp-danger: #ef4444;
+}
+
+body.sp-body {
+  background:
+    radial-gradient(circle at 12% 0%, rgba(245, 158, 11, 0.14), transparent 38%),
+    radial-gradient(circle at 88% 12%, rgba(16, 185, 129, 0.12), transparent 40%),
+    var(--sp-bg);
+  color: var(--sp-text);
+  min-height: 100vh;
+  padding-bottom: 88px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sp-card {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid var(--sp-border);
+  border-radius: 18px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35);
+}
+
+.sp-card-soft {
+  background: var(--sp-surface-2);
+  border: 1px solid var(--sp-border);
+  border-radius: 14px;
+}
+
+.sp-muted {
+  color: var(--sp-muted);
+}
+
+.sp-pill {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.25rem 0.65rem;
+}
+
+.sp-btn-primary {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  border: none;
+  color: #090d16;
+  font-weight: 700;
+  border-radius: 12px;
+  min-height: 46px;
+}
+
+.sp-btn-primary:hover,
+.sp-btn-primary:focus {
+  background: linear-gradient(135deg, #fbbf24, #f97316);
+  color: #090d16;
+}
+
+.sp-btn-emerald {
+  background: linear-gradient(135deg, #10b981, #059669);
+  border: none;
+  color: #052e16;
+  font-weight: 700;
+  border-radius: 12px;
+  min-height: 44px;
+}
+
+.sp-input,
+.sp-select {
+  background-color: var(--sp-surface-2) !important;
+  border: 1px solid var(--sp-border) !important;
+  color: var(--sp-text) !important;
+  border-radius: 12px !important;
+  min-height: 44px;
+}
+
+.sp-input:focus,
+.sp-select:focus {
+  border-color: var(--sp-accent) !important;
+  box-shadow: 0 0 0 0.2rem rgba(245, 158, 11, 0.2) !important;
+}
+
+.sp-bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 1040;
+  background: rgba(10, 15, 28, 0.96);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid var(--sp-border);
+  padding: 0.45rem 0.5rem calc(0.45rem + env(safe-area-inset-bottom));
+}
+
+.sp-nav-btn {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--sp-muted);
+  border-radius: 12px;
+  padding: 0.45rem 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 48px;
+}
+
+.sp-nav-btn.active {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.sp-kpi-num {
+  font-size: 1.55rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+@media (min-width: 768px) {
+  body.sp-body {
+    padding-bottom: 36px;
+  }
+  .sp-bottom-nav {
+    display: none;
+  }
+}

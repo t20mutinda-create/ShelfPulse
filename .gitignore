@@ -1,0 +1,12 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.sqlite3-journal
+.env
+.env.*
+!.env.example
+backend/media/
+frontend/node_modules/
+frontend/dist/
