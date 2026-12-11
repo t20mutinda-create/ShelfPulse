@@ -40,27 +40,3 @@ def initiate_topup(*, user, phone, amount):
         result_desc=result.get("ResponseDescription", ""),
         simulated=simulated,
     )
-
-
-@transaction.atomic
-def handle_stk_callback(payload):
-    callback = payload.get("Body", {}).get("stkCallback", {})
-    checkout_id = callback.get("CheckoutRequestID")
-    if not checkout_id:
-        return None
-
-    tx = MpesaTransaction.objects.select_for_update().filter(checkout_request_id=checkout_id).first()
-    if tx is None or tx.status != MpesaTransaction.Status.PENDING:
-        return tx
-
-    result_code = callback.get("ResultCode")
-    tx.result_code = result_code
-    tx.result_desc = callback.get("ResultDesc", "")
-    tx.status = MpesaTransaction.Status.SUCCESS if result_code == 0 else MpesaTransaction.Status.FAILED
-
-    metadata = callback.get("CallbackMetadata", {}).get("Item", [])
-    receipt = next((item.get("Value") for item in metadata if item.get("Name") == "MpesaReceiptNumber"), "")
-    if receipt:
-        tx.mpesa_receipt = str(receipt)
-    tx.save(update_fields=["result_code", "result_desc", "status", "mpesa_receipt"])
-    return tx

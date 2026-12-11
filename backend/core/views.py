@@ -1,14 +1,16 @@
 import hmac
+import logging
 from collections import Counter
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F, Max, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import ParseError, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -23,6 +25,18 @@ from .serializers import (
     TopUpSerializer, UserSerializer,
 )
 from .services import ai, alerts, audits, mpesa, rewards
+
+logger = logging.getLogger(__name__)
+
+STK_FAILURES = {
+    1: (MpesaTransaction.Status.FAILED, "Insufficient M-Pesa balance. No funds were deducted."),
+    1032: (MpesaTransaction.Status.CANCELLED, "M-Pesa request was cancelled. No funds were deducted."),
+    1037: (
+        MpesaTransaction.Status.FAILED,
+        "STK prompt timed out or phone unreachable. No funds were deducted — tap Top Up to retry.",
+    ),
+    2001: (MpesaTransaction.Status.FAILED, "M-Pesa PIN was incorrect. No funds were deducted."),
+}
 
 
 def _require_authenticated_user(user):
@@ -324,5 +338,63 @@ class MpesaCallbackView(APIView):
     def post(self, request, token):
         if not settings.MPESA_CALLBACK_TOKEN or not hmac.compare_digest(token, settings.MPESA_CALLBACK_TOKEN):
             return Response(status=403)
-        mpesa.handle_stk_callback(request.data)
+        try:
+            payload = request.data
+        except ParseError:
+            logger.warning("Ignoring malformed M-Pesa callback payload.")
+            return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+        body = payload.get("Body") if isinstance(payload, dict) else None
+        callback = body.get("stkCallback") if isinstance(body, dict) else None
+        if not isinstance(callback, dict):
+            logger.warning("Ignoring M-Pesa callback without an STK callback body.")
+            return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+        checkout_id = callback.get("CheckoutRequestID")
+        try:
+            result_code = int(callback["ResultCode"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning("Ignoring M-Pesa callback with a missing or invalid result code.")
+            return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+        if not checkout_id:
+            logger.warning("Ignoring M-Pesa callback without a checkout request ID.")
+            return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+        with transaction.atomic():
+            tx = (
+                MpesaTransaction.objects.select_for_update()
+                .filter(checkout_request_id=checkout_id)
+                .first()
+            )
+            if tx is None:
+                logger.warning("Ignoring M-Pesa callback for an unknown checkout request.")
+            elif tx.status == MpesaTransaction.Status.PENDING:
+                update_fields = ["status", "result_code", "result_desc"]
+                tx.result_code = result_code
+                tx.result_desc = callback.get("ResultDesc", "")
+                if result_code == 0:
+                    metadata = callback.get("CallbackMetadata") or {}
+                    items = metadata.get("Item") or []
+                    receipt = next(
+                        (
+                            item.get("Value")
+                            for item in items
+                            if isinstance(item, dict) and item.get("Name") == "MpesaReceiptNumber"
+                        ),
+                        "",
+                    )
+                    tx.status = MpesaTransaction.Status.SUCCESS
+                    if receipt:
+                        tx.mpesa_receipt = str(receipt)
+                        update_fields.append("mpesa_receipt")
+                else:
+                    tx.status, tx.result_desc = STK_FAILURES.get(
+                        result_code,
+                        (
+                            MpesaTransaction.Status.FAILED,
+                            callback.get("ResultDesc") or f"M-Pesa request failed ({result_code}).",
+                        ),
+                    )
+                tx.save(update_fields=update_fields)
         return Response({"ResultCode": 0, "ResultDesc": "Accepted"})

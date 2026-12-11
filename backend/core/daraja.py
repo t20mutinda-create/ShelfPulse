@@ -5,31 +5,38 @@ import requests
 
 
 def get_daraja_access_token():
-    consumer_key = os.getenv("DARAJA_CONSUMER_KEY", "").strip()
-    consumer_secret = os.getenv("DARAJA_CONSUMER_SECRET", "").strip()
+    consumer_key = os.getenv("MPESA_CONSUMER_KEY", "").strip()
+    consumer_secret = os.getenv("MPESA_CONSUMER_SECRET", "").strip()
     if not consumer_key or not consumer_secret:
-        return None
+        raise RuntimeError("MPESA consumer key and secret are required in sandbox mode.")
 
     auth_url = "https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials"
     resp = requests.get(auth_url, auth=(consumer_key, consumer_secret), timeout=10)
-    if resp.ok:
-        return resp.json().get("access_token")
-    return None
+    resp.raise_for_status()
+    access_token = resp.json().get("access_token")
+    if not access_token:
+        raise RuntimeError("Daraja did not return an access token.")
+    return access_token
 
 
 def initiate_stk_push(phone_number: str, amount_kes: int, account_ref: str = "ShelfPulse"):
-    token = get_daraja_access_token()
-    shortcode = os.getenv("DARAJA_SHORTCODE", "174379").strip()
-    passkey = os.getenv("DARAJA_PASSKEY", "").strip()
-    callback_url = os.getenv("DARAJA_CALLBACK_URL", "https://example.com/api/mpesa/callback/").strip()
-
-    if not token or not passkey:
+    mode = os.getenv("MPESA_MODE", "simulate").strip().lower()
+    if mode != "sandbox":
         return {
             "simulated": True,
             "MerchantRequestID": "SIM-MR-90210",
             "CheckoutRequestID": "SIM-CR-88412",
-            "ResponseDescription": "Simulated STK Push sent (configure DARAJA_* env vars for live sandbox).",
+            "ResponseDescription": "Simulated STK Push (MPESA_MODE is not sandbox).",
         }
+
+    token = get_daraja_access_token()
+    shortcode = os.getenv("MPESA_SHORTCODE", "174379").strip()
+    passkey = os.getenv("MPESA_PASSKEY", "").strip()
+    callback_base_url = os.getenv("MPESA_CALLBACK_BASE_URL", "").strip().rstrip("/")
+    callback_token = os.getenv("MPESA_CALLBACK_TOKEN", "").strip()
+    if not passkey or not callback_base_url or not callback_token:
+        raise RuntimeError("MPESA passkey, callback base URL, and callback token are required in sandbox mode.")
+    callback_url = f"{callback_base_url}/api/mpesa/callback/{callback_token}/"
 
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     password = base64.b64encode(f"{shortcode}{passkey}{timestamp}".encode()).decode()

@@ -3,6 +3,8 @@ import { apiFetch, clearTokens, saveTokens } from "./api";
 import { compressShelfPhoto } from "./imageUtils";
 import "./styles.css";
 
+const STK_TIMEOUT_MESSAGE = "STK prompt timed out or phone unreachable. No funds were deducted — tap Top Up to retry.";
+
 const DEMO_ACCOUNTS = [
   { label: "Rep 1 (Level-Up Demo)", username: "rep1", password: "demo1234" },
   { label: "Rep 2 (Brian)", username: "rep2", password: "demo1234" },
@@ -45,6 +47,9 @@ export default function App() {
   const [alertsList, setAlertsList] = useState([]);
   const [coverageList, setCoverageList] = useState([]);
   const [txList, setTxList] = useState([]);
+  const [auditsList, setAuditsList] = useState([]);
+  const [reanalyzingId, setReanalyzingId] = useState(null);
+  const [topupWatchId, setTopupWatchId] = useState(null);
   const [topupAmount, setTopupAmount] = useState("500");
   const [topupPhone, setTopupPhone] = useState("254708374149");
   const [newQuest, setNewQuest] = useState({
@@ -116,16 +121,18 @@ export default function App() {
     }
 
     if (currentUser.role === "MANAGER") {
-      const [sumData, alData, covData, txData] = await Promise.all([
+      const [sumData, alData, covData, txData, auditData] = await Promise.all([
         apiFetch("/hq/summary/"),
         apiFetch("/hq/alerts/"),
         apiFetch("/hq/coverage/"),
         apiFetch("/hq/transactions/"),
+        apiFetch("/audits/"),
       ]);
       setSummary(sumData);
       setAlertsList(alData);
       setCoverageList(covData);
       setTxList(txData);
+      setAuditsList(auditData);
       setNewQuest((prev) => ({
         ...prev,
         outlet: prev.outlet || (oData[0] ? String(oData[0].id) : ""),
@@ -138,6 +145,48 @@ export default function App() {
       refreshWorkspace(user, period).catch((err) => notify(err.message, "danger"));
     }
   }, [user, period]);
+
+  useEffect(() => {
+    if (!topupWatchId) return undefined;
+
+    let active = true;
+    const pollStatus = async () => {
+      try {
+        const transactions = await apiFetch("/hq/transactions/");
+        if (!active) return;
+        setTxList(transactions);
+        const tx = transactions.find((item) => item.id === topupWatchId);
+        if (!tx || tx.status === "PENDING") return;
+
+        active = false;
+        window.clearInterval(intervalId);
+        setTopupWatchId(null);
+        if (tx.result_code === 1037) {
+          notify(STK_TIMEOUT_MESSAGE, "danger");
+        } else if (tx.status === "SUCCESS") {
+          notify(`Top-up successful: KES ${tx.amount} added to the pool.`);
+        } else {
+          notify(`Top-up ${tx.status.toLowerCase()}. No funds were added to the pool.`, "danger");
+        }
+        apiFetch("/hq/summary/")
+          .then(setSummary)
+          .catch((err) => notify(err.message, "danger"));
+      } catch (err) {
+        if (!active) return;
+        active = false;
+        window.clearInterval(intervalId);
+        setTopupWatchId(null);
+        notify(`Couldn't check top-up status: ${err.message}`, "danger");
+      }
+    };
+
+    const intervalId = window.setInterval(pollStatus, 2000);
+    pollStatus();
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [topupWatchId]);
 
   async function handleLogin(e, preset = null) {
     if (e) e.preventDefault();
@@ -269,7 +318,16 @@ export default function App() {
         method: "POST",
         body: { amount: Number(topupAmount), phone: topupPhone },
       });
-      notify(`Pool funded: KES ${res.transaction.amount} (${res.transaction.status}). Balance: KES ${res.pool_balance}`);
+      if (res.transaction.result_code === 1037) {
+        notify(STK_TIMEOUT_MESSAGE, "danger");
+      } else if (res.transaction.status === "PENDING") {
+        setTopupWatchId(res.transaction.id);
+        notify("STK prompt sent. Approve it on your phone; the pool will update when the payment finishes.", "info");
+      } else if (res.transaction.status === "SUCCESS") {
+        notify(`Pool funded: KES ${res.transaction.amount}. Balance: KES ${res.pool_balance}`);
+      } else {
+        notify(`Top-up ${res.transaction.status.toLowerCase()}. No funds were added to the pool.`, "danger");
+      }
       await refreshWorkspace(user, period);
     } catch (err) {
       notify(err.message, "danger");
@@ -294,6 +352,19 @@ export default function App() {
       await refreshWorkspace(user, period);
     } catch (err) {
       notify(err.message, "danger");
+    }
+  }
+
+  async function handleReanalyzeAudit(auditId) {
+    setReanalyzingId(auditId);
+    try {
+      const updated = await apiFetch(`/audits/${auditId}/analyze/`, { method: "POST" });
+      setAuditsList((prev) => prev.map((audit) => (audit.id === auditId ? updated : audit)));
+      notify(`Audit #${auditId} re-analyzed (${updated.ai_source}).`);
+    } catch (err) {
+      notify(err.message, "danger");
+    } finally {
+      setReanalyzingId(null);
     }
   }
 
@@ -939,16 +1010,91 @@ export default function App() {
                       <div key={tx.id} className="sp-card-soft p-2 px-3 d-flex justify-content-between align-items-center small">
                         <div>
                           <strong>{tx.kind}</strong> • {tx.phone} {tx.simulated ? "(SIM)" : ""}
+                          {tx.result_code === 1037 && (
+                            <div className="text-danger mt-1">{STK_TIMEOUT_MESSAGE}</div>
+                          )}
                         </div>
                         <div className="text-end">
                           <div className="fw-bold">KES {tx.amount}</div>
-                          <span className={`badge ${tx.status === "SUCCESS" ? "bg-success" : "bg-secondary"}`}>
+                          <span
+                            className={`badge ${
+                              tx.status === "SUCCESS"
+                                ? "bg-success"
+                                : tx.status === "FAILED" || tx.status === "CANCELLED"
+                                ? "bg-danger"
+                                : "bg-secondary"
+                            }`}
+                          >
                             {tx.status}
                           </span>
                         </div>
                       </div>
                     ))}
                   </div>
+                </div>
+
+                <div className="sp-card p-3">
+                  <h6 className="fw-bold mb-2">AI Shelf Audits ({auditsList.length})</h6>
+                  {auditsList.length === 0 ? (
+                    <div className="small sp-muted">No shelf audits have been submitted yet.</div>
+                  ) : (
+                    <div className="d-grid gap-2" style={{ maxHeight: 340, overflowY: "auto" }}>
+                      {auditsList.map((aud) => {
+                        const ai = aud.ai_insights || {};
+                        const healthBadge =
+                          ai.stock_health === "CRITICAL"
+                            ? "bg-danger"
+                            : ai.stock_health === "LOW"
+                            ? "bg-warning text-dark"
+                            : "bg-success";
+                        const actions = Array.isArray(ai.recommended_actions) ? ai.recommended_actions : [];
+
+                        return (
+                          <div key={aud.id} className="sp-card-soft p-3">
+                            <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
+                              <div>
+                                <div className="small fw-bold">
+                                  {aud.outlet_name || "Outlet"} <span className="sp-muted">• {aud.rep_name || "Rep"}</span>
+                                </div>
+                                <div className="d-flex flex-wrap gap-1 mt-1">
+                                  {ai.stock_health && (
+                                    <span className={`badge ${healthBadge}`}>{ai.stock_health}</span>
+                                  )}
+                                  {ai.shelf_share_pct != null && (
+                                    <span className="badge bg-info text-dark">Share: {ai.shelf_share_pct}%</span>
+                                  )}
+                                  <span className="sp-pill">{aud.ai_source || "fallback"}</span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-warning"
+                                disabled={reanalyzingId !== null}
+                                onClick={() => handleReanalyzeAudit(aud.id)}
+                              >
+                                {reanalyzingId === aud.id ? "Analyzing..." : "Re-Analyze"}
+                              </button>
+                            </div>
+                            {aud.photo && (
+                              <img
+                                src={aud.photo}
+                                alt={`Shelf audit at ${aud.outlet_name || "outlet"}`}
+                                className="rounded w-100 my-2"
+                                style={{ maxHeight: 180, objectFit: "cover" }}
+                                loading="lazy"
+                              />
+                            )}
+                            {ai.summary && <p className="small mb-1 mt-2">{ai.summary}</p>}
+                            {actions.length > 0 && (
+                              <ul className="small sp-muted ps-3 mb-0">
+                                {actions.map((action, index) => <li key={`${aud.id}-action-${index}`}>{action}</li>)}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

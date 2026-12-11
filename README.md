@@ -73,10 +73,13 @@ Backend settings can be supplied through environment variables (or a `.env` file
 | `ANTHROPIC_API_KEY` | API key required for Claude analysis |
 | `AI_MODEL` | Claude model name |
 | `AI_TIMEOUT_SECONDS` | Timeout for AI analysis requests |
-| `MPESA_MODE` | Payment mode; defaults to simulated payments |
-| `MPESA_CALLBACK_TOKEN` | Token used to validate payment callbacks |
+| `MPESA_MODE` | Set to `sandbox` for Daraja sandbox STK pushes; otherwise payments are simulated |
+| `MPESA_CONSUMER_KEY` / `MPESA_CONSUMER_SECRET` | Daraja sandbox API credentials |
+| `MPESA_SHORTCODE` / `MPESA_PASSKEY` | Daraja shortcode and STK passkey |
+| `MPESA_CALLBACK_BASE_URL` | Publicly reachable base URL; the API appends `/api/mpesa/callback/<token>/` |
+| `MPESA_CALLBACK_TOKEN` | Strong random token used to validate payment callbacks |
 
-Without AI enabled and configured, audit insights use local fallback analysis. Payments are simulated by default.
+Without AI enabled and configured, audit insights use local fallback analysis. Payments are simulated by default. Only successful callbacks credit the HQ reward pool; failed callbacks such as result code `1037` are recorded as failed, and the app does not retry STK pushes automatically. Daraja callbacks require a publicly reachable URL; localhost addresses cannot receive callbacks from Safaricom.
 
 ## Useful commands
 
